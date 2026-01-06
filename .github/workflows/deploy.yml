@@ -1,0 +1,10 @@
+name: Deploy (placeholder)
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Wire this up to your deployment target (Kubernetes, etc.)"

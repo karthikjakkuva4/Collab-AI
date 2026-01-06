@@ -1,0 +1,25 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "ES2020",
+    "moduleResolution": "Node",
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+    "allowSyntheticDefaultImports": true,
+    "resolveJsonModule": true,
+    "declaration": false,
+    "sourceMap": true,
+    "baseUrl": ".",
+    "paths": {
+      "@collab-ai/shared-types/*": ["packages/shared-types/src/*"],
+      "@collab-ai/shared-utils/*": ["packages/shared-utils/src/*"],
+      "@collab-ai/database/*": ["packages/database/src/*"],
+      "@collab-ai/config/*": ["packages/config/src/*"]
+    }
+  },
+  "include": ["apps", "packages"],
+  "exclude": ["node_modules", "dist", "build", ".turbo"]
+}

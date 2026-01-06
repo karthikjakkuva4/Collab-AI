@@ -1,0 +1,18 @@
+FROM node:25-alpine AS builder
+WORKDIR /app
+
+COPY package*.json turbo.json tsconfig.json ./
+COPY apps ./apps
+COPY packages ./packages
+
+RUN npm ci
+RUN npm run build --workspace=@collab-ai/web
+
+FROM node:25-alpine
+WORKDIR /app
+ENV NODE_ENV=production
+
+COPY --from=builder /app ./
+
+EXPOSE 3000
+CMD ["npm", "run", "start", "--workspace=@collab-ai/web"]
