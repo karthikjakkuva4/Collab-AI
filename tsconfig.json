@@ -20,6 +20,14 @@
       "@collab-ai/config/*": ["packages/config/src/*"]
     }
   },
-  "include": ["apps", "packages"],
-  "exclude": ["node_modules", "dist", "build", ".turbo"]
+  "exclude": [
+    "node_modules",
+    "dist",
+    "build",
+    ".turbo"
+  ],
+  "include": [
+    "apps",
+    "packages"
+  ]
 }

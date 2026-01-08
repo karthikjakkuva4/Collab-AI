@@ -1,622 +1,680 @@
-# ARCHITECTURE.md - CollabAI Hub System Design
+# CollabAI Hub – System Architecture
 
-## 🏗️ System Architecture Overview
-
-CollabAI Hub is built as a **microservices-based, event-driven architecture** with a clear separation of concerns across 5 independent services, communicating via gRPC (internal) and GraphQL (client-facing).
-
----
-
-## 📊 High-Level System Diagram
-
-```
-                          ┌─────────────────┐
-                          │  Web Browser    │
-                          │ (Next.js Client)│
-                          └────────┬────────┘
-                                   │
-                    ┌──────────────┼──────────────┐
-                    │              │              │
-              (HTTP/REST)   (WebSocket)    (GraphQL)
-                    │              │              │
-         ┌──────────▼──────────────▼──────────────▼─────────┐
-         │         API Gateway (Express/Fastify)            │
-         │  ├─ REST routes                                   │
-         │  ├─ GraphQL endpoint (Apollo Federation)          │
-         │  ├─ WebSocket gateway (Socket.io)                │
-         │  └─ gRPC gateway                                  │
-         └──────────┬──────────────┬──────────────┬──────────┘
-                    │              │              │
-           (gRPC)   │              │              │
-    ┌───────────────┼──────────────┼──────────────┼────────┐
-    │               │              │              │         │
-┌───▼──┐  ┌────────▼───┐  ┌──────▼────┐  ┌────▼─────┐  ┌──▼───┐
-│ Auth │  │ Document   │  │ Real-Time  │  │    AI    │  │  Ana-│
-│Svc   │  │ Service    │  │  Service   │  │ Service  │  │ lytics│
-└───┬──┘  └────────┬───┘  └──────┬────┘  └────┬─────┘  └──┬───┘
-    │             │             │             │          │
-    └─────────────┼─────────────┼─────────────┼──────────┘
-                  │ (Internal Communication)  │
-         ┌────────▼─────────────────────────▼────────┐
-         │   PostgreSQL 18 + MongoDB 8.0 + Redis    │
-         │  (Polyglot Persistence Layer)             │
-         └────────┬─────────────────────────┬────────┘
-                  │                         │
-         (Event Streaming)        (Caching)
-                  │
-         ┌────────▼─────────────────────────┐
-         │  Kafka + Zookeeper               │
-         │  (Event Sourcing & CQRS)         │
-         └─────────────────────────────────┘
-```
+## Table of Contents
+1. [Executive Overview](#executive-overview)
+2. [High-Level Architecture](#high-level-architecture)
+3. [System Components](#system-components)
+4. [Data Flow](#data-flow)
+5. [Microservices Architecture](#microservices-architecture)
+6. [Real-Time Engine](#real-time-engine)
+7. [Event-Driven Design](#event-driven-design)
+8. [Real-Time Sync Model (CRDT/OT)](#real-time-sync-model)
+9. [Offline-First Strategy](#offline-first-strategy)
+10. [Scalability & Performance](#scalability--performance)
 
 ---
 
-## 🔄 Detailed Service Architecture
+## Executive Overview
 
-### **1. Auth Service**
+**CollabAI Hub** is an open-source, real-time collaborative workspace combining:
+- Real-time document editing (Google Docs)
+- Task & workflow management (Jira)
+- Messaging & discussions (Slack)
+- Meeting scheduling & notes
+- AI-powered insights and summaries
+- Productivity analytics
 
-**Responsibilities**:
-- User authentication (OAuth2, JWT)
-- Token management (access, refresh tokens)
-- Role-based access control (RBAC)
-- User session management
-
-**API Endpoints**:
-```
-POST /auth/register
-POST /auth/login
-POST /auth/refresh-token
-POST /auth/logout
-GET  /auth/me (current user)
-```
-
-**Tech**:
-- Express middleware
-- JWT (RS256 signing)
-- bcryptjs for password hashing
-- Redis for token blacklisting
-
-**Security**:
-- HTTPOnly cookies for tokens
-- Secure CORS policy
-- Rate limiting (5 attempts/min)
-- JWT expiration (15min access, 7d refresh)
+The system is built on a **microservices architecture** with:
+- **Frontend**: Next.js 16.1 + React 19.2 + TypeScript
+- **Backend**: Node.js 25 + GraphQL Federation + gRPC
+- **Databases**: PostgreSQL 18, MongoDB 8.0, Redis
+- **Real-Time**: Socket.io + Kafka + BullMQ
+- **AI**: TensorFlow.js, Transformers.js, ml5.js
 
 ---
 
-### **2. Document Service**
+## High-Level Architecture
 
-**Responsibilities**:
-- CRUD operations on documents
-- Document versioning & history
-- Collaborative access control
-- Advisory locking (prevent concurrent overwrites)
-
-**API Endpoints**:
-```
-POST   /documents (create)
-GET    /documents (list)
-GET    /documents/:id (fetch)
-PATCH  /documents/:id (update)
-DELETE /documents/:id (delete)
-GET    /documents/:id/versions (history)
-POST   /documents/:id/share (invite collaborators)
-```
-
-**Tech**:
-- Prisma ORM for database access
-- PostgreSQL for ACID transactions
-- Advisory locks for optimistic concurrency control
-- Event sourcing (Kafka events)
-
-**Key Features**:
-- Optimistic locking with version numbers
-- Soft deletes (archive instead of delete)
-- Full-text search (PostgreSQL tsvector)
-- Document versioning (store deltas)
-
----
-
-### **3. Real-Time Service**
-
-**Responsibilities**:
-- WebSocket connection management (Socket.io)
-- Broadcasting document changes
-- CRDT operation reconciliation
-- Presence tracking (who's editing)
-
-**WebSocket Events**:
-```
-document:join         (user joins editing)
-document:leave        (user leaves)
-content:edit          (CRDT operation)
-content:sync          (full document sync)
-comment:add           (new comment)
-cursor:move           (cursor position)
-presence:update       (active users)
-```
-
-**Tech**:
-- Socket.io for WebSocket transport
-- Yjs library for CRDT (Conflict-free Replicated Data Type)
-- In-memory store for active connections
-- Kafka producer for event logging
-
-**Key Algorithms**:
-- **CRDT (Yjs)**: Enables simultaneous edits without conflicts
-  - Operation: `Insert("Hello", 0)` creates a unique ID
-  - Concurrent ops automatically ordered correctly
-  - No manual merging required
-- **Optimistic updates**: UI updates immediately, server reconciles
-
----
-
-### **4. AI Service**
-
-**Responsibilities**:
-- Model inference (text gen, summarization, etc.)
-- Sentiment analysis on comments
-- Image tagging/detection
-- Recommendation generation
-
-**Endpoints**:
-```
-POST /ai/generate-text (text generation)
-POST /ai/summarize (summarization)
-POST /ai/analyze-sentiment (sentiment)
-POST /ai/tag-image (image detection)
-POST /ai/recommendations (collaborators)
-```
-
-**Tech**:
-- TensorFlow.js 4.22 (client-side & server-side)
-- Transformers.js (GPT-2, DistilBERT, T5)
-- ml5.js (COCO-SSD for image detection)
-- Brain.js (time-series forecasting)
-
-**Models**:
-1. **Text Generation**: Xenova/gpt2 (browser inference)
-2. **Sentiment**: Xenova/distilbert-base-uncased-finetuned-sst-2 (browser)
-3. **Summarization**: Xenova/t5-small (browser or server)
-4. **Image Detection**: Xenova/coco-ssd (browser)
-5. **Recommendations**: Custom Brain.js network (server)
-
----
-
-### **5. Analytics Service**
-
-**Responsibilities**:
-- Aggregating events from Kafka
-- Computing team productivity metrics
-- Generating predictive insights
-- Providing data for dashboards
-
-**Aggregations**:
-```
-Total edits per user/day
-Most active hours
-Collaboration patterns
-Document popularity
-Team performance scores
-Predictive productivity forecast
-```
-
-**Tech**:
-- Kafka consumer (subscribe to events)
-- PostgreSQL aggregation queries (window functions, CTEs)
-- Brain.js for time-series forecasting
-- Recharts for visualization
-
----
-
-## 📡 Data Flow
-
-### **Example: User Types "Hello"**
+### 3-Tier Architecture Diagram
 
 ```
-1. Frontend (User types "Hello")
-   ├─ React onChange handler fires
-   ├─ Yjs creates operation: Insert("Hello", 0)
-   ├─ Optimistic update: display "Hello" immediately
-   └─ Socket.io emit: { type: 'content:edit', op: {...} }
+┌─────────────────────────────────────────────────────────────┐
+│                    CLIENT LAYER (Browser)                   │
+│        Next.js 16.1 + React 19.2 + TypeScript               │
+│    Zustand | RTK Query | React DnD | Socket.io Client       │
+└─────────────────────────────────┬───────────────────────────┘
+                                  │
+                    ┌─────────────┴──────────────┐
+                    │ GraphQL + Socket.io        │
+                    │ WebSocket                  │
+                    │                            │
+┌───────────────────▼──────────────────────────▼──────────────┐
+│              API GATEWAY LAYER                               │
+│   Apollo Federation Gateway (GraphQL)                        │
+│   JWT Auth | Rate Limiting | Request Logging                │
+└─┬────────────────┬─────────────────┬──────────────┬────────┬┘
+  │                │                 │              │        │
+  │ gRPC           │ gRPC            │ gRPC         │ gRPC   │
+  │                │                 │              │        │
+┌─▼──────┐  ┌──────▼────┐  ┌────────▼────┐  ┌──────▼─┐  ┌──▼────────┐
+│  Auth   │  │ Document  │  │    Task     │  │ Chat   │  │ Analytics │
+│Service  │  │ Service   │  │  Service    │  │Service │  │ Service   │
+└────┬────┘  └──────┬────┘  └────────┬────┘  └──────┬─┘  └──┬────────┘
+     │              │               │             │        │
+     │ PostgreSQL   │ PostgreSQL    │ MongoDB    │        │
+     │              │ + JSONB       │            │        │
+┌────▼──────────────▼───────────────▼────────────▼────────▼────────┐
+│                    DATA LAYER                                     │
+│  PostgreSQL 18 | MongoDB 8 | Redis (Caching, Sessions, PubSub)   │
+└─────────────────────────────────────────────────────────────────┘
 
-2. Real-Time Service (WebSocket)
-   ├─ Receive operation
-   ├─ Broadcast to all in room (except sender)
-   ├─ Publish to Kafka (document.events topic)
-   └─ Store operation in PostgreSQL
+┌─────────────────────────────────────────────────────────────┐
+│              REAL-TIME & EVENT LAYER                        │
+│  Socket.io Gateway | Kafka (Event Sourcing) | Redis Streams │
+└─────────────────────────────────────────────────────────────┘
 
-3. Other Clients (receive broadcast)
-   ├─ Socket.io listener: 'content:edit'
-   ├─ Yjs applies via CRDT
-   ├─ No conflicts (automatic merge)
-   └─ Display "Hello" in real-time ✅
-
-4. Kafka Consumers (async)
-   ├─ Analytics: log event, update aggregations
-   ├─ Document Service: update version counter
-   └─ Audit log: record change with timestamp
-
-5. Database (eventual consistency)
-   ├─ PostgreSQL: version = 2, content = "Hello"
-   ├─ MongoDB: store event in analytics_events
-   └─ Redis: cache invalidated
+┌─────────────────────────────────────────────────────────────┐
+│         BACKGROUND PROCESSING & AI LAYER                    │
+│  BullMQ Workers | AI Service (TensorFlow.js) | Kafka Consumers
+└─────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## 🗄️ Database Schema (Simplified)
+## System Components
 
-### **PostgreSQL 18**
+### Frontend (Next.js 16.1)
+- **Purpose**: User-facing web application
+- **Tech Stack**: React 19.2, TypeScript, Zustand, RTK Query, Socket.io-client
+- **Responsibilities**:
+  - Rendering UI for all pages (dashboard, documents, tasks, chat, etc.)
+  - Client-side state management (user context, workspace, real-time presence)
+  - Real-time socket connections
+  - Offline-first capability with IndexedDB
+  - Conflict-free document editing (CRDT replica)
 
-```sql
--- Users
-CREATE TABLE users (
-  id UUID PRIMARY KEY,
-  email VARCHAR(255) UNIQUE,
-  name VARCHAR(255),
-  password_hash VARCHAR(255),
-  created_at TIMESTAMP DEFAULT NOW()
-);
+### API Gateway (Apollo Federation Gateway)
+- **Purpose**: Single entry point for all client requests
+- **Tech Stack**: Node.js 25, Apollo Server, GraphQL Federation
+- **Responsibilities**:
+  - Federate GraphQL schemas from all microservices
+  - Route queries/mutations to appropriate services
+  - Centralized authentication/authorization
+  - Rate limiting and request logging
+  - WebSocket upgrade for Socket.io connections
 
--- Documents
-CREATE TABLE documents (
-  id UUID PRIMARY KEY,
-  title VARCHAR(255),
-  content TEXT,
-  owner_id UUID REFERENCES users(id),
-  version INT DEFAULT 1,
-  created_at TIMESTAMP,
-  updated_at TIMESTAMP,
-  CONSTRAINT version_check CHECK (version >= 1)
-) PARTITION BY RANGE (created_at);
+### Microservices (Node.js 25)
+Each service exposes:
+- GraphQL subgraph for federation
+- gRPC interface for internal service-to-service communication
+- REST endpoints (fallback/health checks)
 
--- Document Collaborators
-CREATE TABLE collaborators (
-  id UUID PRIMARY KEY,
-  document_id UUID REFERENCES documents(id),
-  user_id UUID REFERENCES users(id),
-  permission VARCHAR(50), -- 'owner', 'editor', 'viewer'
-  joined_at TIMESTAMP DEFAULT NOW(),
-  CONSTRAINT unique_collab UNIQUE (document_id, user_id)
-);
+**Core Services**:
+1. **Auth Service**: User authentication, roles, permissions
+2. **Document Service**: Real-time document collaboration, CRDT logic
+3. **Task Service**: Task boards, sprints, dependencies
+4. **Chat Service**: Channels, threads, real-time messaging
+5. **Meeting Service**: Meeting scheduling, notes, agendas
+6. **AI Service**: TensorFlow.js inference, summaries, sentiment detection
+7. **Analytics Service**: Event aggregation, metrics, predictions
 
--- Comments
-CREATE TABLE comments (
-  id UUID PRIMARY KEY,
-  document_id UUID REFERENCES documents(id),
-  user_id UUID REFERENCES users(id),
-  content TEXT,
-  sentiment_score FLOAT,
-  sentiment_label VARCHAR(20), -- 'POSITIVE', 'NEGATIVE', 'NEUTRAL'
-  created_at TIMESTAMP DEFAULT NOW()
-);
+### Data Layer
+- **PostgreSQL 18**: Structured data (users, workspaces, documents, metadata)
+- **MongoDB 8.0**: Semi-structured data (tasks, chats, meetings, versions)
+- **Redis**: Caching, sessions, real-time state, pub/sub
 
--- CRDT Operations Log (Event Sourcing)
-CREATE TABLE crdt_operations (
-  id BIGSERIAL PRIMARY KEY,
-  document_id UUID REFERENCES documents(id),
-  user_id UUID REFERENCES users(id),
-  operation JSONB, -- { type: 'insert', pos: 0, text: 'Hello' }
-  timestamp TIMESTAMP DEFAULT NOW()
-) PARTITION BY RANGE (timestamp);
+### Real-Time Engine
+- **Socket.io**: Bidirectional client-server communication
+- **Kafka**: Event sourcing and distributed event streaming
+- **Redis Streams**: Alternative to Kafka for lower-scale deployments
 
--- Indexes
-CREATE INDEX idx_docs_owner ON documents(owner_id);
-CREATE INDEX idx_collab_doc ON collaborators(document_id);
-CREATE INDEX idx_comments_doc ON comments(document_id);
-CREATE INDEX idx_ops_doc_time ON crdt_operations(document_id, timestamp);
-CREATE INDEX idx_comments_sentiment ON comments USING GIN(sentiment_label);
+### Background Processing
+- **BullMQ**: Job queue for heavy operations (analytics, notifications)
+- **Workers**: Dedicated processes for async work
+
+---
+
+## Data Flow
+
+### 1. User Edits Document
+
+```
+User Types in Document Editor
+    ↓
+Client-side CRDT captures operation (insert/delete/format)
+    ↓
+Zustand updates local state (optimistic)
+    ↓
+Socket.io sends { op, userId, timestamp } to Document Service
+    ↓
+Document Service applies CRDT transformation
+    ↓
+PostgreSQL updated (JSONB content + version)
+    ↓
+Kafka event emitted: { DOCUMENT_EDIT_APPLIED, ... }
+    ↓
+Socket.io broadcasts to all connected clients
+    ↓
+Clients apply CRDT ops → UI updates
+    ↓
+Analytics Service consumes event → updates metrics
+    ↓
+AI Service consumes event → triggers analysis (if configured)
 ```
 
-### **MongoDB 8.0**
+### 2. User Moves Task Card
 
-```javascript
-// User Profiles
-db.createCollection("user_profiles", {
-  schema: {
-    userId: ObjectId,
-    theme: "light|dark",
-    notifications: {
-      email: Boolean,
-      inApp: Boolean
+```
+User drags task card to "Done" column
+    ↓
+React DnD handler triggers update mutation
+    ↓
+RTK Query optimistic UI update
+    ↓
+GraphQL mutation sent to Task Service
+    ↓
+Task Service validates (auth, board membership, dependencies)
+    ↓
+MongoDB task document updated
+    ↓
+Kafka event: { TASK_MOVED, ... }
+    ↓
+Socket.io notifies all members of workspace
+    ↓
+Analytics updates board metrics
+    ↓
+(Optional) AI detects completion → updates predictive model
+```
+
+### 3. AI Generates Summary
+
+```
+User clicks "Summarize" on document
+    ↓
+Client sends GraphQL mutation with document context
+    ↓
+API Gateway routes to AI Service
+    ↓
+AI Service fetches full document content + revision history
+    ↓
+TensorFlow.js / Transformers.js runs summarization model
+    ↓
+Result stored in PostgreSQL (ai_results table)
+    ↓
+GraphQL subscription pushes result to client
+    ↓
+User sees suggestion in UI; can accept/reject
+    ↓
+Accepted suggestions logged to Kafka (audit trail)
+```
+
+---
+
+## Microservices Architecture
+
+### Separation of Concerns
+
+```
+┌────────────────────────────────────────────────┐
+│     API Gateway (GraphQL Federation)           │
+│     - Federated schema stitching               │
+│     - Auth middleware                          │
+│     - Rate limiting, logging                   │
+└─────────────┬──────────────────────────────────┘
+              │
+    ┌─────────┴─────────────┬────────────┬──────────────────┐
+    │                       │            │                  │
+┌───▼────────────┐  ┌───────▼──────┐ ┌──▼────────────┐ ┌───▼──────────────┐
+│  Auth Service  │  │ Document Svc │ │  Task Service │ │  Chat Service    │
+│                │  │              │ │               │ │                  │
+│ Responsibilities:
+│ - User signup  │  │ - CRDT sync  │ │ - Boards      │ │ - Channels       │
+│ - Login        │  │ - Versions   │ │ - Sprints     │ │ - Threads        │
+│ - OAuth2       │  │ - Comments   │ │ - Dependencies│ │ - Mentions       │
+│ - Roles, perms │  │ - FTS search │ │ - Analytics   │ │ - Notifications  │
+└───────────────┘  └──────────────┘ └───────────────┘ └──────────────────┘
+     PostgreSQL        PostgreSQL      MongoDB         MongoDB + Redis
+     (users,roles)     (docs,meta)     (tasks,boards)  (messages,cache)
+
+┌────────────────────┐  ┌─────────────────┐  ┌──────────────────┐
+│ Meeting Service    │  │  AI Service     │  │ Analytics Service│
+│                    │  │                 │  │                  │
+│ - Scheduling       │  │ - Summarization │  │ - Event consume  │
+│ - Notes, agendas   │  │ - Sentiment     │  │ - Aggregation    │
+│ - Action items     │  │ - Suggestions   │  │ - Predictions    │
+│ - Transcripts      │  │ - Analysis      │  │ - Reports        │
+└────────────────────┘  └─────────────────┘  └──────────────────┘
+  PostgreSQL             TensorFlow.js         PostgreSQL
+  (meetings, notes)      (in-memory models)    (materialized views)
+```
+
+### Service Communication
+
+**Internal (gRPC)**:
+- High-throughput, low-latency.
+- Auth Service → Document Service (verify user permissions).
+- Document Service → AI Service (prepare inference context).
+
+**External (GraphQL)**:
+- Federation via Apollo Gateway.
+- Client applications consume stitched schema.
+
+**Async (Kafka)**:
+- Events for audit trails and eventual consistency.
+- Analytics and AI services consume events independently.
+
+---
+
+## Real-Time Engine
+
+### Socket.io Gateway
+
+```
+┌─────────────────────────────────────────────────────────┐
+│         Socket.io Connection Handler                    │
+│  ws://localhost:3001/socket.io (or wss:// in prod)     │
+└────────────┬────────────────────────────────────────────┘
+             │
+    ┌────────┴──────────┬───────────────┬─────────────┐
+    │                   │               │             │
+  Namespace:          Namespace:      Namespace:    Namespace:
+  /documents          /tasks          /chat         /presence
+  - joinDoc           - boardJoined   - chatJoined  - userOnline
+  - leaveDoc          - taskMoved     - messageSent - userOffline
+  - documentOp        - taskCreated   - typing      - userIdleTimeout
+  - cursorMove        - taskDeleted   - reaction
+  - comment           - sprintUpdated
+```
+
+### Room Management
+
+```
+Socket.io Rooms:
+- workspace:<workspaceId>      → all workspace members
+- document:<documentId>        → all editing this document
+- board:<boardId>              → all viewing this board
+- channel:<channelId>          → all in this channel
+- user:<userId>                → user's presence broadcast
+```
+
+### Message Buffering & Acknowledgment
+
+```
+Client sends:
+{
+  "event": "documentOp",
+  "data": { "op": {...}, "clientId": "uuid" }
+}
+            ↓
+Server receives, applies CRDT
+            ↓
+Server responds with:
+{
+  "ack": true,
+  "clientId": "uuid",
+  "serverVersion": 42
+}
+            ↓
+Client marks operation as confirmed
+```
+
+---
+
+## Event-Driven Design
+
+### Kafka Topics & Partitioning
+
+| Topic | Partitions | Key | Purpose |
+|-------|-----------|-----|---------|
+| `document.events` | workspace_id | document_id | Document edit audit |
+| `task.events` | workspace_id | task_id | Task lifecycle |
+| `chat.events` | workspace_id | channel_id | Message audit |
+| `ai.requests` | document_id | ai_type | AI inference requests |
+| `ai.responses` | workspace_id | ai_id | AI inference results |
+| `analytics.events` | workspace_id | metric_type | Aggregation input |
+| `audit.events` | workspace_id | user_id | Security audit |
+
+### Event Envelope Standard
+
+```json
+{
+  "eventId": "550e8400-e29b-41d4-a716-446655440000",
+  "eventType": "DOCUMENT_EDIT_APPLIED",
+  "version": 1,
+  "timestamp": "2026-01-07T12:00:00Z",
+  "workspaceId": "workspace-123",
+  "userId": "user-456",
+  "correlationId": "req-789",
+  "aggregateId": "document-xyz",
+  "aggregateType": "Document",
+  "payload": {
+    "documentId": "document-xyz",
+    "operation": {
+      "type": "insert",
+      "content": "Hello",
+      "position": 42
     },
-    aiPreferences: {
-      textGeneration: Boolean,
-      sentiment: Boolean,
-      recommendations: Boolean
-    }
-  }
-});
-
-// Document Metadata
-db.createCollection("document_metadata", {
-  schema: {
-    documentId: ObjectId,
-    tags: [String],
-    category: String,
-    description: String,
-    customMetadata: Object
-  }
-});
-
-// Analytics Events
-db.createCollection("analytics_events", {
-  schema: {
-    eventType: String, // 'document.created', 'edit', 'comment.added'
-    userId: ObjectId,
-    documentId: ObjectId,
-    timestamp: Date,
-    context: Object
+    "version": 100
   },
-  options: {
-    expireAfterSeconds: 2592000 // 30 days TTL
+  "metadata": {
+    "ipAddress": "192.168.1.1",
+    "userAgent": "Mozilla/5.0..."
   }
-});
-
-// Indexes
-db.analytics_events.createIndex({ userId: 1, timestamp: -1 });
-db.document_metadata.createIndex({ documentId: 1 });
+}
 ```
 
-### **Redis 7**
+### Consumer Pattern (Dead-Letter Queue)
 
 ```
-Sessions:        session:${sessionId} → user data (TTL: 7 days)
-Token Blacklist: blacklist:${token} → true (TTL: token expiration)
-Document Cache:  doc:${docId} → { id, title, content, version } (TTL: 5 min)
-Rate Limit:      ratelimit:${userId}:${endpoint} → count (TTL: 60 sec)
-Presence:        presence:${docId} → set(${userId}) (TTL: session)
+┌──────────────────────┐
+│  Kafka Topic         │
+└──────────┬───────────┘
+           │
+    ┌──────▼────────┐
+    │  Consumer     │
+    │  Group: xyz   │
+    └──────┬────────┘
+           │
+    ┌──────▼──────────────────┐
+    │  Process Event          │
+    │  - Parse + Validate     │
+    │  - Transform            │
+    │  - Store/Update DB      │
+    └──────┬───────────────────┘
+           │
+        Success?
+        /    \
+      Yes    No
+      /        \
+     ✓        Retry
+              (exponential backoff)
+              /    \
+          Retry Exhausted?
+          /           \
+        No             Yes
+        /               \
+     Retry          Dead-Letter Topic
+                    (dlq.xyz)
+                         │
+                    (Manual review)
 ```
 
 ---
 
-## 📨 Event Streaming (Kafka)
+## Real-Time Sync Model (CRDT/OT)
 
-### **Topics & Schemas**
+### Conflict-Free Replicated Data Type (CRDT)
 
-**`document.events`**
-```json
-{
-  "type": "document.created|updated|deleted",
-  "documentId": "uuid",
-  "userId": "uuid",
-  "timestamp": "2026-01-06T...",
-  "changes": { "field": "value" }
+**Approach**: Yjs library or custom CRDT implementation.
+
+```
+Client A                          Client B
+─────────                         ─────────
+Local state: "Hello"              Local state: "Hello"
+        │                                │
+        ├─→ Insert "X" at pos 3         │
+        │   Local: "HelXlo"             │
+        │                               ├─→ Insert "Y" at pos 2
+        │                               │   Local: "HeYllo"
+        │
+    Send Op                        Send Op
+    ("Ins", 3, "X")                ("Ins", 2, "Y")
+        │                               │
+        ├──────────────┬────────────────┤
+        │              │                │
+        ▼              ▼                ▼
+    [Server CRDT Engine]
+    - Transform both ops via CRDT function
+    - Merge: resulting state = "HeYXllo"
+    - Broadcast to all clients
+        │
+        ├─────────────┬──────────────┤
+        │             │              │
+        ▼             ▼              ▼
+    Client A      Client B      Client C
+    "HeYXllo"     "HeYXllo"     "HeYXllo"
+    
+✓ No conflicts
+✓ Consistent state
+✓ Commutative operations
+```
+
+### Operation Types
+
+```typescript
+interface CRDT_Op {
+  type: 'insert' | 'delete' | 'format';
+  position: number;
+  content?: string;
+  format?: { bold?: boolean; italic?: boolean };
+  clientId: string;
+  timestamp: number;
+  parentOpId?: string;  // for causal ordering
 }
 ```
 
-**`user.events`**
-```json
-{
-  "type": "user.joined|left|invited",
-  "documentId": "uuid",
-  "userId": "uuid",
-  "timestamp": "2026-01-06T..."
-}
+### Offline Sync on Reconnect
+
 ```
-
-**`analytics.events`**
-```json
-{
-  "type": "metric",
-  "metric": "edits|comments|invites",
-  "value": 1,
-  "userId": "uuid",
-  "documentId": "uuid",
-  "timestamp": "2026-01-06T..."
-}
-```
-
-### **Consumer Groups**
-
-| Consumer | Topic | Purpose |
-|----------|-------|---------|
-| **Analytics Aggregator** | `document.events`, `analytics.events` | Compute metrics |
-| **Audit Logger** | all topics | Maintain audit trail |
-| **Cache Invalidator** | `document.events` | Invalidate Redis cache |
-| **Notification Service** | `document.events` | Send notifications |
-
----
-
-## 🔀 API Gateway (Apollo Federation)
-
-The GraphQL gateway stitches together all microservices:
-
-```graphql
-# Federation setup
-type User @key(fields: "id") {
-  id: ID!
-  email: String!
-  name: String!
-  documents: [Document!]!
-}
-
-type Document @key(fields: "id") {
-  id: ID!
-  title: String!
-  content: String!
-  owner: User!
-  collaborators: [User!]!
-  comments: [Comment!]!
-  version: Int!
-}
-
-type Comment {
-  id: ID!
-  content: String!
-  sentiment: SentimentResult!
-  author: User!
-}
-
-enum SentimentResult {
-  POSITIVE
-  NEGATIVE
-  NEUTRAL
-}
-
-type Query {
-  getDocument(id: ID!): Document
-  listDocuments: [Document!]!
-  me: User
-}
-
-type Mutation {
-  createDocument(title: String!): Document
-  updateDocument(id: ID!, content: String!): Document
-  addComment(docId: ID!, content: String!): Comment
-}
-
-type Subscription {
-  documentChanged(id: ID!): Document!
-  userPresence(docId: ID!): [User!]!
-}
+User offline (browser detects connection loss)
+    ↓
+Client queues all operations in IndexedDB:
+[Op1, Op2, Op3, ...]
+    ↓
+Connection restored
+    ↓
+Client fetches server version number
+    ↓
+Client compares local vs server:
+  - Already applied: [Op1, Op2]
+  - Not yet applied: [Op3, Op4]
+    ↓
+Client sends [Op3, Op4] to server
+    ↓
+Server applies CRDT transform + merges
+    ↓
+Server responds with merged state + acks
+    ↓
+Client syncs local state
+    ↓
+✓ No data loss, conflicts resolved
 ```
 
 ---
 
-## 🔐 Security Architecture
+## Offline-First Strategy
 
-### **Authentication Flow**
+### Local Storage Layers
 
-```
-1. User clicks "Sign up with Google"
-   ↓
-2. Frontend redirects to Google OAuth
-   ↓
-3. Google redirects back with authorization code
-   ↓
-4. Auth Service exchanges code for ID token
-   ↓
-5. Create JWT (access + refresh tokens)
-   ↓
-6. Store in httpOnly cookie
-   ↓
-7. Include in all subsequent requests
-```
+1. **IndexedDB**:
+   - Full document CRDT state.
+   - Task board cache.
+   - Chat message history.
+   - Pending operations queue.
 
-### **Authorization (RBAC)**
+2. **localStorage**:
+   - Session token (if using token auth).
+   - User preferences.
+   - UI state (collapsed panels, etc.).
+
+### Sync Protocol
 
 ```
-Document Permissions:
-├─ owner: full CRUD + share
-├─ editor: read + write
-└─ viewer: read-only
+Phase 1: Detect Offline
+- SW detects connection loss or explicit offline mode
+- Queue all user operations locally
 
-Enforced via:
-├─ PostgreSQL row-level security (RLS)
-├─ Express middleware validation
-└─ GraphQL directive (@requiresAuth)
+Phase 2: Continue Working
+- Document edits queued in IndexedDB
+- Task moves cached locally
+- Messages stored in memory/IndexedDB
+
+Phase 3: Reconnect Detection
+- SW detects connection restored
+- Emit "sync_start" event
+
+Phase 4: Reconciliation
+- Client fetches server state (version, lastSync)
+- Compare local vs remote
+  - If remote newer: fetch delta and merge
+  - If local newer: push local ops with CRDT resolution
+
+Phase 5: Sync Complete
+- All ops applied or resolved
+- Emit "sync_complete" event
+- UI updates from authoritative state
 ```
 
----
+### Example: Document Offline Editing
 
-## 🚀 Deployment Architecture
+```typescript
+// Client (offline)
+const localOps = [];
 
-### **Local Development (Docker Compose)**
+function editDocument(text: string) {
+  const op = { type: 'insert', content: text, pos: cursor };
+  localOps.push(op);
+  indexedDB.save('pending_ops', localOps);
+  // Apply to local CRDT
+  applyLocalOp(op);
+}
 
-```yaml
-Services:
-├─ Frontend: http://localhost:3000
-├─ Backend: http://localhost:3001
-├─ PostgreSQL: localhost:5432
-├─ MongoDB: localhost:27017
-├─ Redis: localhost:6379
-└─ Kafka: localhost:9092
-```
-
-### **Production (Kubernetes)**
-
-```yaml
-Namespace: collab-ai
-
-Deployments:
-├─ frontend (replicas: 3)
-├─ backend-api (replicas: 2)
-├─ auth-service (replicas: 2)
-├─ document-service (replicas: 2)
-├─ realtime-service (replicas: 3) # high traffic
-├─ ai-service (replicas: 2)
-└─ analytics-service (replicas: 1)
-
-StatefulSets:
-├─ PostgreSQL (1 replica)
-├─ MongoDB (1 replica)
-├─ Redis (1 replica)
-└─ Kafka (3 replicas)
-
-Services:
-├─ LoadBalancer (frontend)
-├─ ClusterIP (backend services)
-└─ Headless (StatefulSets)
-
-ConfigMaps:
-├─ environment variables
-└─ application configs
-
-Secrets:
-├─ JWT keys
-├─ Database credentials
-└─ OAuth secrets
+// Reconnect handler
+async function handleReconnect() {
+  const serverState = await fetchServerState(docId);
+  const lastSyncVersion = await indexedDB.get('lastSyncVersion', docId);
+  
+  if (serverState.version > lastSyncVersion) {
+    // Remote changed: fetch delta
+    const delta = await fetchDocumentDelta(docId, lastSyncVersion);
+    mergeWithLocalOps(delta, localOps);
+  }
+  
+  // Push local ops to server
+  await uploadOps(docId, localOps);
+  
+  // Clear queue
+  localOps = [];
+  await indexedDB.clear('pending_ops');
+}
 ```
 
 ---
 
-## 📈 Performance Considerations
+## Scalability & Performance
 
-| Component | Optimization |
-|-----------|--------------|
-| **Frontend** | Code splitting, lazy loading, Suspense boundaries |
-| **API** | GraphQL caching, cursor pagination, field pruning |
-| **Database** | Indexes, partitioning, query optimization |
-| **Real-Time** | Debouncing (300ms), throttling (100ms) |
-| **Caching** | Redis, CDN for static assets |
-| **CRDT** | Efficient delta encoding in Yjs |
+### Horizontal Scaling
+
+- **Stateless services**: Each microservice can scale horizontally behind load balancers.
+- **Socket.io adapter**: Redis adapter enables Socket.io to scale across multiple gateway instances.
+- **Database replication**: PostgreSQL replicas for read-heavy queries.
+- **Kafka partitioning**: By `workspace_id` ensures even load distribution.
+
+### Performance Targets
+
+| Metric | Target | Mechanism |
+|--------|--------|-----------|
+| GraphQL query p95 | <100ms | Query batching, DataLoader, Redis caching |
+| Document sync latency | <200ms | Socket.io, CRDT local application |
+| Task board load | <500ms | Pagination, lazy loading, caching |
+| AI inference latency | <2s | Client-side TensorFlow.js, model caching |
+| Kafka event latency | <1s | Partitioning, consumer optimization |
+
+### Caching Strategy
+
+```
+┌─────────────────────────────────────────────┐
+│  Redis Cache Layers                         │
+├─────────────────────────────────────────────┤
+│ L1: Session cache                           │
+│     Key: session:<sessionId>                │
+│     TTL: 24 hours                           │
+│     Pattern: Read-through cache             │
+│                                             │
+│ L2: Workspace metadata cache                │
+│     Key: workspace:<id>:metadata            │
+│     TTL: 1 hour                             │
+│     Pattern: Write-through on mutations     │
+│                                             │
+│ L3: Document snapshot cache                 │
+│     Key: doc:<id>:snapshot                  │
+│     TTL: 30 minutes                         │
+│     Pattern: Invalidated on edit            │
+│                                             │
+│ L4: User presence cache                     │
+│     Key: workspace:<id>:presence            │
+│     TTL: 5 minutes (sliding)                │
+│     Pattern: Real-time via Socket.io        │
+└─────────────────────────────────────────────┘
+```
+
+### Database Query Optimization
+
+**PostgreSQL**:
+- Full-text search indexes (GIN, GIST).
+- Partitioning on high-volume tables (by date, workspace_id).
+- Materialized views for analytics aggregations.
+- Prepared statements to prevent SQL injection.
+
+**MongoDB**:
+- Text indexes for search.
+- Compound indexes on frequently filtered fields.
+- TTL indexes for automatic cleanup.
+- Aggregation pipeline optimization.
 
 ---
 
-## 🧪 Testing Strategy
+## Architecture Diagrams (Mermaid)
 
-| Level | Tools | Coverage |
-|-------|-------|----------|
-| **Unit** | Jest | 80%+ functions |
-| **Integration** | Jest + Supertest | 70%+ endpoints |
-| **E2E** | Playwright | Critical user flows |
-| **Load** | k6 | 1000 concurrent users |
-| **Security** | OWASP ZAP | OWASP Top 10 |
+### Component Interaction
+
+```mermaid
+graph LR
+    A["Browser Client\n(Next.js + React)"] -->|GraphQL| B["API Gateway\n(Apollo Federation)"]
+    A -->|Socket.io| C["Socket.io Gateway"]
+    B -->|gRPC| D["Auth Service"]
+    B -->|gRPC| E["Document Service"]
+    B -->|gRPC| F["Task Service"]
+    E -->|Kafka| G["Kafka Broker"]
+    F -->|Kafka| G
+    C -->|Kafka| G
+    G -->|Consume| H["Analytics Service"]
+    G -->|Consume| I["AI Service"]
+    D -->|PostgreSQL| J[("PostgreSQL\n(Auth, Users)")]
+    E -->|PostgreSQL| K[("PostgreSQL\n(Documents)")]
+    F -->|MongoDB| L[("MongoDB\n(Tasks)")]
+    H -->|PostgreSQL| M[("PostgreSQL\n(Analytics)")]
+    C -->|Redis| N[("Redis\n(Cache, Sessions)")]
+    I -->|TensorFlow.js| O["AI Models"]
+```
+
+### Request Flow (Document Edit)
+
+```mermaid
+sequenceDiagram
+    Client->>+Document Service: POST /graphql (updateContent mutation)
+    Document Service->>Document Service: Validate CRDT ops
+    Document Service->>+PostgreSQL: Update JSONB content
+    PostgreSQL-->>-Document Service: ACK
+    Document Service->>+Kafka: Emit DOCUMENT_EDIT_APPLIED event
+    Kafka-->>-Document Service: ACK
+    Document Service-->>-Client: Return updated document + version
+    Client->>-Client: Apply optimistic UI update
+    Kafka->>Analytics Service: Deliver event
+    Kafka->>AI Service: Deliver event (if configured)
+    Socket.io Gateway->>+All Clients: Broadcast document update (Socket.io)
+    All Clients-->>-Socket.io Gateway: ACK
+```
 
 ---
 
-## 📋 Monitoring & Observability
+## Summary
 
-### **Logging**
+CollabAI Hub's architecture is:
+- **Modular**: Independent microservices with clear boundaries.
+- **Real-time**: Socket.io for instant updates, CRDT for conflict-free sync.
+- **Scalable**: Horizontally scalable services, Kafka for event distribution.
+- **Resilient**: Offline-first support, idempotent event handlers, retry mechanisms.
+- **Observable**: Event sourcing for audit trails, structured logging, metrics collection.
 
-- **Winston**: Structured logging (JSON)
-- **ELK Stack**: Elasticsearch, Logstash, Kibana (production)
-- **Levels**: ERROR, WARN, INFO, DEBUG
-
-### **Metrics**
-
-- **Prometheus**: Time-series metrics
-- **Grafana**: Dashboards and alerting
-- **Key metrics**:
-  - API latency (p50, p95, p99)
-  - Throughput (requests/sec)
-  - Error rate
-  - Database query time
-  - WebSocket connections
-
-### **Tracing**
-
-- **Jaeger**: Distributed tracing
-- **Traces** CRDT operations, API calls, database queries
-
----
-
-This architecture supports **1000+ concurrent users, 10,000+ documents, and millions of edits/day** while maintaining <50ms edit latency and <100ms broadcast time.
-
----
-
-**Last Updated**: January 6, 2026  
-**Version**: 1.0  
-**Status**: Week 1 – Architecture Design Complete
+This foundation enables a production-grade collaborative workspace that scales to tens of thousands of concurrent users while maintaining data consistency and responsiveness.

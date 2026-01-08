@@ -87,7 +87,7 @@ CollabAI Hub solves real-world collaboration challenges:
 | **API Layer** | GraphQL (Apollo) + gRPC + REST | Flexible queries, internal efficiency, fallbacks |
 | **Databases** | PostgreSQL 18 + MongoDB 8.0 | ACID transactions + flexible schema |
 | **Caching** | Redis 7 | Session management, rate limiting, frequent queries |
-| **Event Streaming** | Kafka 7.5 | Event sourcing, scalable pipelines, audit trail |
+| **Event Streaming** | Kafka 7.5 | Event sourcing, scalable taskss, audit trail |
 | **AI/ML/DL** | TensorFlow.js 4.22, Transformers.js, ml5.js, Brain.js | Browser inference, sentiment analysis, predictions |
 | **Drag/Drop** | React DnD | Accessible, performant component composition |
 | **Charting** | Recharts | React-native charts with responsive design |
@@ -411,7 +411,7 @@ npm run test:e2e
 
 | Days | Focus | Deliverables |
 |------|-------|--------------|
-| 1–4 | Planning, monorepo setup, DevOps | Architecture diagrams, Turborepo config, Docker Compose, CI/CD pipeline |
+| 1–4 | Planning, monorepo setup, DevOps | Architecture diagrams, Turborepo config, Docker Compose, CI/CD tasks |
 | 5–8 | Auth + Core DB | OAuth2/JWT, Postgres schemas, MongoDB setup, migrations |
 
 ### **Week 2: Backend Core & Frontend Foundation (Days 8–14)**
