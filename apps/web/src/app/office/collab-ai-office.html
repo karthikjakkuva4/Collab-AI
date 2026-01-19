@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CollabAI - Virtual Office</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        * { margin: 0; padding: 0; }
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        canvas { image-rendering: crisp-edges; display: block; }
+        
+        /* Toast notification styles */
+        .toast {
+            position: fixed;
+            top: 100px;
+            right: 20px;
+            color: white;
+            padding: 16px 24px;
+            border-radius: 8px;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+            font-weight: 600;
+            font-size: 14px;
+            z-index: 1000;
+            animation: slideIn 0.3s ease-out, slideOut 0.3s ease-in 2.7s forwards;
+        }
+
+        .toast.error {
+            background: rgba(239, 68, 68, 0.95);
+        }
+
+        .toast.success {
+            background: rgba(34, 197, 94, 0.95);
+        }
+        
+        @keyframes slideIn {
+            from {
+                transform: translateX(400px);
+                opacity: 0;
+            }
+            to {
+                transform: translateX(0);
+                opacity: 1;
+            }
+        }
+        
+        @keyframes slideOut {
+            from {
+                transform: translateX(0);
+                opacity: 1;
+            }
+            to {
+                transform: translateX(400px);
+                opacity: 0;
+            }
+        }
+    </style>
+</head>
+<body class="overflow-hidden h-screen bg-sky-100">
+    <div class="w-full h-screen flex flex-col">
+        <!-- Professional Header -->
+        <header class="bg-gradient-to-r from-slate-800 via-slate-700 to-slate-800 text-white px-8 py-4 shadow-2xl border-b-4 border-blue-600">
+            <div class="flex justify-between items-center">
+                <div class="flex items-center gap-4">
+                    <div class="text-3xl">🏢</div>
+                    <div>
+                        <h1 class="text-2xl font-bold tracking-tight">CollabAI Virtual Office</h1>
+                        <p class="text-slate-300 text-xs">Professional Workspace Platform</p>
+                    </div>
+                </div>
+                <div class="flex items-center gap-3">
+                    <div class="bg-green-500/20 border border-green-500 px-3 py-1 rounded text-sm font-semibold">
+                        🟢 ONLINE
+                    </div>
+                    <button class="bg-blue-600 hover:bg-blue-700 px-4 py-1 rounded text-sm font-semibold transition-all duration-200 border border-blue-400">
+                        📹 CONNECT WEBCAM
+                    </button>
+                </div>
+            </div>
+        </header>
+
+        <!-- Full Canvas Area -->
+        <div class="flex-1 overflow-hidden relative bg-sky-200">
+            <canvas id="gameCanvas" class="w-full h-full"></canvas>
+            
+            <!-- Bottom Left HUD -->
+            <div class="absolute bottom-6 left-6 bg-black/85 backdrop-blur-md rounded-lg p-4 border-2 border-blue-400 text-white text-sm">
+                <div class="space-y-2 font-semibold">
+                    <div><span class="text-blue-300">📍 Location:</span> <span id="posDisplay">Garden</span></div>
+                    <div><span class="text-green-300">🚶 Status:</span> <span id="statusDisplay">Moving</span></div>
+                    <div><span class="text-yellow-300">Pos:</span> <span id="coordDisplay" class="text-xs font-mono">0, 0</span></div>
+                    <div class="border-t border-blue-400 pt-2 mt-2">
+                        <div class="text-blue-300">⌨️ CONTROLS</div>
+                        <div class="text-xs text-gray-300 mt-1">WASD/↑↓←→ Move | E Enter | Space Sit</div>
+                        <div class="text-xs text-yellow-300 mt-1">🚪 Doors AUTO-OPEN (5 sec)</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Top Right Room Directory -->
+            <div class="absolute top-6 right-6 bg-black/85 backdrop-blur-md rounded-lg p-4 border-2 border-blue-400 text-white text-xs max-w-sm">
+                <div class="font-bold text-blue-300 border-b border-blue-400 pb-2 mb-2">🏢 OFFICE DIRECTORY</div>
+                <div class="grid grid-cols-2 gap-2">
+                    <div class="bg-yellow-500/20 p-1 rounded">📋 Reception <span class="text-red-300">🔒</span></div>
+                    <div class="bg-blue-500/20 p-1 rounded">👔 Manager <span class="text-red-300">🔒</span></div>
+                    <div class="bg-purple-500/20 p-1 rounded">👨‍💼 HR <span class="text-red-300">🔒</span></div>
+                    <div class="bg-pink-500/20 p-1 rounded">🛋️ Lounge <span class="text-red-300">🔒</span></div>
+                    <div class="bg-green-500/20 p-1 rounded">🤝 Meeting 1 <span class="text-red-300">🔒</span></div>
+                    <div class="bg-cyan-500/20 p-1 rounded">🤝 Meeting 2 <span class="text-red-300">🔒</span></div>
+                    <div class="bg-orange-500/20 p-1 rounded">☕ Common <span class="text-green-300">✓</span></div>
+                    <div class="bg-emerald-500/20 p-1 rounded">🌳 Garden <span class="text-green-300">✓</span></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight - 80;
+        }
+        resizeCanvas();
+        window.addEventListener('resize', resizeCanvas);
+
+        const WORLD_WIDTH = 5000;
+        const WORLD_HEIGHT = 3500;
+        const PLAYER_SPEED = 3;
+        const DOOR_DETECTION_RANGE = 120;
+        const DOOR_OPEN_TIME = 5000; // 5 seconds
+
+        const player = {
+            x: 2500,
+            y: 2600,
+            vx: 0,
+            vy: 0,
+            speed: PLAYER_SPEED,
+            radius: 12,
+            color: '#FF6B35',
+            name: 'You',
+            isSitting: false,
+            inRoom: 'Garden'
+        };
+
+        // Toast notification function
+        function showToast(message, type = 'error') {
+            // Remove existing toast if any
+            const existing = document.querySelector('.toast');
+            if (existing) existing.remove();
+
+            const toast = document.createElement('div');
+            toast.className = `toast ${type}`;
+            toast.textContent = message;
+            document.body.appendChild(toast);
+
+            setTimeout(() => {
+                toast.remove();
+            }, 3000);
+        }
+
+        class Room {
+            constructor(x, y, w, h, name, color, entranceX, entranceY, accessible = true) {
+                this.x = x;
+                this.y = y;
+                this.width = w;
+                this.height = h;
+                this.name = name;
+                this.color = color;
+                this.entranceX = entranceX;
+                this.entranceY = entranceY;
+                this.wallThickness = 20;
+                this.doorOpen = false;
+                this.doorOpenTimer = 0;
+                this.accessible = accessible;
+            }
+
+            containsPoint(px, py) {
+                return px > this.x && px < this.x + this.width &&
+                       py > this.y && py < this.y + this.height;
+            }
+
+            isNearEntrance(px, py, radius = DOOR_DETECTION_RANGE) {
+                const dist = Math.hypot(px - this.entranceX, py - this.entranceY);
+                return dist < radius;
+            }
+
+            checkDoor(px, py) {
+                if (this.isNearEntrance(px, py)) {
+                    this.doorOpen = true;
+                    this.doorOpenTimer = DOOR_OPEN_TIME;
+                }
+
+                if (this.doorOpenTimer > 0) {
+                    this.doorOpenTimer -= 16; // ~60fps
+                } else {
+                    this.doorOpen = false;
+                }
+            }
+
+            draw(ctx) {
+                // Room floor
+                ctx.fillStyle = this.color;
+                ctx.fillRect(this.x, this.y, this.width, this.height);
+
+                // Draw walls with GAPS for doors
+                const doorWidth = 40;
+                const doorHeight = 50;
+                const doorHalfWidth = doorWidth / 2;
+                
+                ctx.fillStyle = '#2D2D2D';
+                
+                // TOP WALL - with door gap for top rooms
+                if (!this.name.includes('Meeting') && !this.name.includes('Common') && this.name !== '🌳 Garden') {
+                    const topGapX = this.entranceX - doorHalfWidth;
+                    ctx.fillRect(this.x, this.y - this.wallThickness, topGapX - this.x, this.wallThickness);
+                    ctx.fillRect(topGapX + doorWidth, this.y - this.wallThickness, this.x + this.width - (topGapX + doorWidth), this.wallThickness);
+                } else {
+                    ctx.fillRect(this.x, this.y - this.wallThickness, this.width, this.wallThickness);
+                }
+                
+                // BOTTOM WALL - with door gap
+                if (this.name.includes('Meeting') || this.name.includes('Common')) {
+                    const bottomGapX = this.entranceX - doorHalfWidth;
+                    ctx.fillRect(this.x, this.y + this.height, bottomGapX - this.x, this.wallThickness);
+                    ctx.fillRect(bottomGapX + doorWidth, this.y + this.height, this.x + this.width - (bottomGapX + doorWidth), this.wallThickness);
+                } else if (this.name === '🌳 Garden') {
+                    const gardenGapX = this.entranceX - doorHalfWidth;
+                    ctx.fillRect(this.x, this.y + this.height, gardenGapX - this.x, this.wallThickness);
+                    ctx.fillRect(gardenGapX + doorWidth, this.y + this.height, this.x + this.width - (gardenGapX + doorWidth), this.wallThickness);
+                } else {
+                    ctx.fillRect(this.x, this.y + this.height, this.width, this.wallThickness);
+                }
+                
+                // LEFT WALL
+                ctx.fillRect(this.x - this.wallThickness, this.y, this.wallThickness, this.height);
+                
+                // RIGHT WALL
+                ctx.fillRect(this.x + this.width, this.y, this.wallThickness, this.height);
+
+                // Room border
+                ctx.strokeStyle = '#000';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(this.x, this.y, this.width, this.height);
+
+                // Room label
+                ctx.fillStyle = this.name === '🌳 Garden' ? '#000' : '#fff';
+                ctx.font = 'bold 14px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText(this.name, this.x + this.width / 2, this.y + 30);
+
+                // Door visual
+                if (this.doorOpen) {
+                    ctx.fillStyle = this.accessible ? '#90EE90' : '#FFA500';
+                } else {
+                    ctx.fillStyle = '#8B4513';
+                }
+
+                ctx.fillRect(this.entranceX - doorHalfWidth, this.entranceY - doorHeight/2, doorWidth, doorHeight);
+
+                ctx.strokeStyle = this.doorOpen ? (this.accessible ? '#00FF00' : '#FF4500') : '#FFD700';
+                ctx.lineWidth = 3;
+                ctx.strokeRect(this.entranceX - doorHalfWidth, this.entranceY - doorHeight/2, doorWidth, doorHeight);
+                
+                ctx.fillStyle = this.doorOpen ? (this.accessible ? '#00FF00' : '#FF4500') : '#FFD700';
+                ctx.font = 'bold 8px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText(this.doorOpen ? (this.accessible ? 'OPEN' : '🔒') : 'ENTER', this.entranceX, this.entranceY);
+            }
+        }
+
+        // ROOM POSITIONS - Only Garden and Common are accessible
+        const rooms = [
+            new Room(200, 200, 300, 250, '📋 Reception', '#FEF3C7', 350, 455, false),
+            new Room(650, 200, 300, 250, '👔 Manager', '#DBEAFE', 800, 455, false),
+            new Room(1100, 200, 300, 250, '👨‍💼 HR', '#E0E7FF', 1250, 455, false),
+            new Room(1550, 200, 300, 250, '🛋️ Lounge', '#F3E8FF', 1700, 455, false),
+            
+            new Room(200, 650, 350, 300, '🤝 Meeting 1', '#D1FAE5', 230, 950, false),
+            new Room(700, 650, 350, 300, '🤝 Meeting 2', '#CCFBF1', 730, 950, false),
+            new Room(1250, 650, 350, 300, '☕ Common', '#FED7AA', 1280, 950, true),
+            
+            new Room(200, 1200, 1900, 800, '🌳 Garden', '#C7F0D8', 1230, 2100, true)
+        ];
+
+        class NPC {
+            constructor(x, y, name, color) {
+                this.x = x;
+                this.y = y;
+                this.name = name;
+                this.color = color;
+                this.radius = 10;
+            }
+
+            draw(ctx) {
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.strokeStyle = '#000';
+                ctx.lineWidth = 1;
+                ctx.stroke();
+
+                ctx.fillStyle = '#000';
+                ctx.beginPath();
+                ctx.arc(this.x - 2, this.y - 2, 1, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.arc(this.x + 2, this.y - 2, 1, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.fillStyle = '#000';
+                ctx.font = 'bold 9px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText(this.name, this.x, this.y - 18);
+            }
+        }
+
+        const npcs = [
+            new NPC(260, 350, 'Receptionist', '#FF6B9D'),
+            new NPC(380, 350, 'Receptionist', '#FF9999'),
+            new NPC(800, 350, 'Manager', '#FF6B35'),
+            new NPC(1250, 350, 'HR Admin', '#8B6F47'),
+            new NPC(1600, 380, 'Emp1', '#FFB6C1'),
+            new NPC(1780, 400, 'Emp2', '#FF69B4'),
+            new NPC(300, 800, 'Team Lead', '#4ECDC4'),
+            new NPC(450, 800, 'Developer', '#3B82F6'),
+            new NPC(800, 800, 'Designer', '#9B59B6'),
+            new NPC(950, 800, 'PM', '#E74C3C'),
+            new NPC(1320, 800, 'Intern 1', '#2ECC71'),
+            new NPC(1450, 800, 'Intern 2', '#27AE60'),
+        ];
+
+        function drawPathways() {
+            ctx.fillStyle = '#D4D4D4';
+
+            // Main horizontal pathway
+            ctx.fillRect(150, 400, 1800, 100);
+
+            // Vertical pathways to meeting rooms
+            ctx.fillRect(200, 500, 100, 150);
+            ctx.fillRect(700, 500, 100, 150);
+            ctx.fillRect(1250, 500, 100, 150);
+
+            // Large pathway in garden
+            ctx.fillStyle = '#A0A0A0';
+            ctx.fillRect(150, 1150, 1850, 150);
+        }
+
+        function drawFurniture() {
+            ctx.strokeStyle = '#333';
+            ctx.lineWidth = 2;
+
+            // Reception
+            ctx.fillStyle = '#8B7355';
+            ctx.fillRect(260, 280, 80, 40);
+            ctx.strokeRect(260, 280, 80, 40);
+            ctx.fillStyle = '#A0826D';
+            ctx.fillRect(240, 330, 30, 30);
+            ctx.fillRect(360, 330, 30, 30);
+
+            // Manager
+            ctx.fillStyle = '#D2B48C';
+            ctx.fillRect(750, 300, 90, 60);
+            ctx.strokeRect(750, 300, 90, 60);
+            ctx.fillStyle = '#A0826D';
+            ctx.fillRect(720, 250, 30, 30);
+            ctx.fillRect(900, 250, 30, 30);
+            ctx.fillRect(720, 380, 30, 30);
+            ctx.fillRect(900, 380, 30, 30);
+
+            // HR
+            ctx.fillStyle = '#DDA0DD';
+            ctx.fillRect(1200, 280, 80, 50);
+            ctx.strokeRect(1200, 280, 80, 50);
+            ctx.fillStyle = '#A0826D';
+            ctx.fillRect(1170, 340, 30, 30);
+            ctx.fillRect(1320, 340, 30, 30);
+
+            // Lounge
+            ctx.fillStyle = '#FFB6C1';
+            ctx.fillRect(1580, 260, 100, 70);
+            ctx.strokeRect(1580, 260, 100, 70);
+            ctx.fillStyle = '#FF69B4';
+            ctx.fillRect(1600, 280, 60, 30);
+            ctx.fillRect(1580, 260, 100, 15);
+
+            ctx.fillStyle = '#FFB6C1';
+            ctx.fillRect(1580, 350, 100, 60);
+            ctx.strokeRect(1580, 350, 100, 60);
+
+            // Meeting 1
+            ctx.fillStyle = '#D2691E';
+            ctx.fillRect(280, 760, 150, 90);
+            ctx.strokeRect(280, 760, 150, 90);
+            ctx.fillStyle = '#A0826D';
+            ctx.fillRect(250, 720, 30, 30);
+            ctx.fillRect(420, 720, 30, 30);
+            ctx.fillRect(250, 870, 30, 30);
+            ctx.fillRect(420, 870, 30, 30);
+
+            // Meeting 2
+            ctx.fillStyle = '#20B2AA';
+            ctx.fillRect(780, 760, 150, 90);
+            ctx.strokeRect(780, 760, 150, 90);
+            ctx.fillStyle = '#A0826D';
+            ctx.fillRect(750, 720, 30, 30);
+            ctx.fillRect(920, 720, 30, 30);
+            ctx.fillRect(750, 870, 30, 30);
+            ctx.fillRect(920, 870, 30, 30);
+
+            // Common
+            ctx.fillStyle = '#CD853F';
+            ctx.fillRect(1300, 760, 140, 80);
+            ctx.strokeRect(1300, 760, 140, 80);
+            ctx.fillStyle = '#A0826D';
+            ctx.fillRect(1270, 730, 30, 25);
+            ctx.fillRect(1430, 730, 30, 25);
+            ctx.fillRect(1270, 850, 30, 25);
+            ctx.fillRect(1430, 850, 30, 25);
+
+            // Garden Trees
+            ctx.fillStyle = '#228B22';
+            for (let i = 0; i < 8; i++) {
+                ctx.beginPath();
+                ctx.arc(400 + i * 220, 1450, 35, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#8B4513';
+                ctx.fillRect(410 + i * 220, 1485, 20, 40);
+                ctx.fillStyle = '#228B22';
+            }
+
+            // Flower bushes
+            ctx.fillStyle = '#FF69B4';
+            for (let i = 0; i < 6; i++) {
+                ctx.beginPath();
+                ctx.arc(350 + i * 300, 1650, 20, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // Garden benches
+            ctx.fillStyle = '#8B7355';
+            for (let i = 0; i < 4; i++) {
+                ctx.fillRect(300 + i * 450, 1800, 100, 40);
+                ctx.strokeStyle = '#654321';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(300 + i * 450, 1800, 100, 40);
+            }
+        }
+
+        function canMoveTo(x, y, radius) {
+            for (let room of rooms) {
+                if (room.name === '🌳 Garden') continue;
+
+                if (room.containsPoint(x, y)) {
+                    if (!room.doorOpen || !room.accessible) {
+                        return false;
+                    }
+                }
+
+                const doorWidth = 40;
+                const doorHalfWidth = doorWidth / 2;
+
+                // Top wall - check collision except at door
+                if (!room.name.includes('Meeting') && !room.name.includes('Common') && room.name !== '🌳 Garden') {
+                    if (x + radius > room.x && x - radius < room.x + room.width &&
+                        y - radius < room.y && y + radius > room.y - room.wallThickness) {
+                        const doorX = room.entranceX;
+                        if (x < doorX - doorHalfWidth || x > doorX + doorHalfWidth) {
+                            return false;
+                        }
+                    }
+                }
+
+                // Bottom wall - check collision except at door
+                if (room.name.includes('Meeting') || room.name.includes('Common')) {
+                    if (x + radius > room.x && x - radius < room.x + room.width &&
+                        y - radius < room.y + room.height + room.wallThickness && y + radius > room.y + room.height) {
+                        const doorX = room.entranceX;
+                        if (x < doorX - doorHalfWidth || x > doorX + doorHalfWidth) {
+                            return false;
+                        }
+                    }
+                } else if (room.name === '🌳 Garden') {
+                    if (x + radius > room.x && x - radius < room.x + room.width &&
+                        y - radius < room.y + room.height + room.wallThickness && y + radius > room.y + room.height) {
+                        const doorX = room.entranceX;
+                        if (x < doorX - doorHalfWidth || x > doorX + doorHalfWidth) {
+                            return false;
+                        }
+                    }
+                } else {
+                    if (x + radius > room.x && x - radius < room.x + room.width &&
+                        y - radius < room.y + room.height + room.wallThickness && y + radius > room.y + room.height) {
+                        return false;
+                    }
+                }
+
+                // Left wall
+                if (y + radius > room.y && y - radius < room.y + room.height &&
+                    x - radius < room.x && x + radius > room.x - room.wallThickness) {
+                    return false;
+                }
+
+                // Right wall
+                if (y + radius > room.y && y - radius < room.y + room.height &&
+                    x - radius < room.x + room.width + room.wallThickness && x + radius > room.x + room.width) {
+                    return false;
+                }
+            }
+
+            return x - radius > 0 && x + radius < WORLD_WIDTH && y - radius > 0 && y + radius < WORLD_HEIGHT;
+        }
+
+        function drawPlayer() {
+            ctx.fillStyle = player.color;
+            ctx.beginPath();
+            ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.strokeStyle = '#FF4500';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            ctx.fillStyle = player.color;
+            ctx.beginPath();
+            ctx.arc(player.x, player.y - 16, 9, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = '#000';
+            ctx.beginPath();
+            ctx.arc(player.x - 3, player.y - 18, 1.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(player.x + 3, player.y - 18, 1.5, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = '#000';
+            ctx.font = 'bold 11px Arial';
+            ctx.textAlign = 'center';
+            ctx.fillText(player.name, player.x, player.y - 32);
+
+            if (player.isSitting) {
+                ctx.fillStyle = 'rgba(255, 200, 0, 0.8)';
+                ctx.fillRect(player.x - 16, player.y + 13, 32, 7);
+            }
+        }
+
+        const keys = {};
+        
+        window.addEventListener('keydown', (e) => {
+            keys[e.key.toLowerCase()] = true;
+            keys[e.code] = true;
+
+            if (e.code === 'Space') {
+                e.preventDefault();
+                player.isSitting = !player.isSitting;
+            }
+
+            if (e.code === 'KeyE') {
+                for (let room of rooms) {
+                    if (room.doorOpen && room.isNearEntrance(player.x, player.y)) {
+                        if (!room.accessible) {
+                            // Show access denied toast
+                            showToast('❌ User needs access to enter the room', 'error');
+                            console.log('🔒 ACCESS DENIED: ' + room.name);
+                        } else {
+                            // Grant access and show success toast
+                            player.inRoom = room.name;
+                            document.getElementById('posDisplay').textContent = room.name;
+                            showToast(`✓ Welcome to ${room.name}!`, 'success');
+                            console.log('✓ ENTERED: ' + room.name);
+                        }
+                    }
+                }
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            keys[e.key.toLowerCase()] = false;
+            keys[e.code] = false;
+        });
+
+        function update() {
+            // Update all door states
+            for (let room of rooms) {
+                room.checkDoor(player.x, player.y);
+            }
+
+            if (player.isSitting) {
+                player.vx = 0;
+                player.vy = 0;
+            } else {
+                player.vx = 0;
+                player.vy = 0;
+
+                if (keys['w'] || keys['arrowup']) player.vy = -player.speed;
+                if (keys['s'] || keys['arrowdown']) player.vy = player.speed;
+                if (keys['a'] || keys['arrowleft']) player.vx = -player.speed;
+                if (keys['d'] || keys['arrowright']) player.vx = player.speed;
+
+                const newX = player.x + player.vx;
+                const newY = player.y + player.vy;
+
+                if (canMoveTo(newX, player.y, player.radius)) player.x = newX;
+                if (canMoveTo(player.x, newY, player.radius)) player.y = newY;
+            }
+
+            document.getElementById('coordDisplay').textContent = Math.round(player.x) + ', ' + Math.round(player.y);
+            document.getElementById('statusDisplay').textContent = player.isSitting ? '💺 Sitting' : '🚶 Moving';
+        }
+
+        function gameLoop() {
+            ctx.fillStyle = '#87CEEB';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            const camX = player.x - canvas.width / 2;
+            const camY = player.y - canvas.height / 2;
+
+            ctx.save();
+            ctx.translate(-camX, -camY);
+
+            ctx.strokeStyle = '#E0E0E0';
+            ctx.lineWidth = 0.5;
+            for (let i = 0; i < WORLD_WIDTH; i += 500) {
+                ctx.beginPath();
+                ctx.moveTo(i, 0);
+                ctx.lineTo(i, WORLD_HEIGHT);
+                ctx.stroke();
+            }
+            for (let i = 0; i < WORLD_HEIGHT; i += 500) {
+                ctx.beginPath();
+                ctx.moveTo(0, i);
+                ctx.lineTo(WORLD_WIDTH, i);
+                ctx.stroke();
+            }
+
+            drawPathways();
+
+            for (let room of rooms) {
+                room.draw(ctx);
+            }
+
+            drawFurniture();
+
+            for (let npc of npcs) {
+                npc.draw(ctx);
+            }
+
+            drawPlayer();
+
+            ctx.restore();
+
+            update();
+            requestAnimationFrame(gameLoop);
+        }
+
+        gameLoop();
+    </script>
+</body>
+</html>
